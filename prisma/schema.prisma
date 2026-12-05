@@ -1,21 +1,319 @@
 // use prisma-8
+// -----------------------------------------------------------------------------
+// ENUMS
+// -----------------------------------------------------------------------------
 
-model User {
-  id        Int                @id @default(autoincrement())
-  email     String             @unique
-  username  String?
-  name      String?
-  posts     Post[]
-  createdAt DateTime           @default(now()) @onCreate(now())
-  updatedAt temporal.UpdatedAt
+enum Role {
+  HACKER
+  VOLUNTEER
+  ORGANIZER
+  ADMIN
 }
 
-model Post {
-  id        Int                @id @default(autoincrement())
-  title     String
-  content   String?
-  author    User               @relation(fields: [authorId], references: [id])
-  authorId  Int
-  createdAt DateTime           @default(now()) @onCreate(now())
-  updatedAt temporal.UpdatedAt
+enum ApplicationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  ACCEPTED
+  CONFIRMED        // Accepted + RSVP'd
+  DECLINED
+  WAITLISTED
+  WAITLIST_OFFERED // Active time-bound offer from waitlist
+  WAITLIST_EXPIRED
+  REJECTED
+  CHECKED_IN
+}
+
+enum WaitlistOfferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  REVOKED
+}
+
+enum CheckInMethod {
+  QR_SCAN
+  MANUAL_LIST
+}
+
+enum MealGroup {
+  GROUP_1
+  GROUP_2
+  GROUP_3
+  GROUP_4
+  STAFF_VIP
+}
+
+enum ItemCategory {
+  MEAL
+  DRINK
+  SNACK
+  SWAG
+}
+
+enum MatchStatus {
+  MATCHED
+  UNMATCHED
+}
+
+enum MatchMethod {
+  UTD_NET_ID
+  UTD_EMAIL
+}
+
+// Mirrors your org portal's MembershipType enum for clean reporting
+enum ImportedMembershipType {
+  AIM_MENTOR
+  AIM_MENTEE
+  AI_ACADEMY
+  INNOVATION_LABS
+}
+
+// -----------------------------------------------------------------------------
+// USERS & AUTH (Standalone for Hackathon)
+// -----------------------------------------------------------------------------
+
+model User {
+  id                   String              @id @default(cuid())
+  clerkId              String              @unique
+  email                String              @unique // Personal Email
+  phoneNumber          String?
+  utdEmail             String?
+  utdNetId             String?             // e.g., abc123456 (used for org DB matching)
+  firstName            String              // As it appears on Comet Card / ID
+  lastName             String
+  discordTag           String?
+  role                 Role                @default(HACKER)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  uploadedFiles        File[]
+  applications         HackerApplication[]
+  checkInsHandled      HackerCheckIn[]     @relation("CheckInOfficer")
+  itemScansHandled     HackathonItemScan[] @relation("ItemScanner")
+  waitlistOffersIssued WaitlistOffer[]     @relation("WaitlistIssuer")
+}
+
+// Mirrors your org portal's File model for S3/R2 resume uploads
+model File {
+  id           String              @id @default(cuid())
+  uploadedById String?
+  fileName     String
+  mimeType     String
+  fileSize     Int
+  storageKey   String
+  createdAt    DateTime            @default(now())
+
+  uploadedBy   User?               @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  applications HackerApplication[]
+}
+
+model Hackathon {
+  id                 String              @id @default(cuid())
+  name               String              // e.g., "HackAI 2026"
+  slug               String              @unique
+  startTime          DateTime
+  endTime            DateTime
+  applicationOpenAt  DateTime
+  applicationCloseAt DateTime
+  rsvpDeadline       DateTime?
+  maxCapacity        Int
+  walkInEnabled      Boolean             @default(false)
+
+  // Stores the dynamic form schema (question IDs, labels, types, char limits)
+  questionsJson      Json?
+
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  applications       HackerApplication[]
+  items              HackathonItem[]
+  waitlistWaves      WaitlistWave[]
+}
+
+model HackerApplication {
+  id                    String               @id @default(cuid())
+  hackathonId           String
+  userId                String
+  status                ApplicationStatus    @default(DRAFT)
+  qrToken               String               @unique @default(uuid())
+
+  // Academic & Recruiting (Typed for sponsor exports & filtering)
+  school                String               @default("The University of Texas at Dallas")
+  major                 String
+  year                  String               // Freshman, Sophomore, Junior, Senior, Grad
+  graduationYear        Int?
+  levelOfStudy          String
+  lookingForJobs        Boolean              @default(false)
+  githubUrl             String?
+  linkedinUrl           String?
+  portfolioUrl          String?
+  resumeFileId          String?
+
+  // Compliance & Event Logistics
+  isOver18              Boolean              @default(false)
+  agreedToTerms         Boolean              @default(false)
+  shirtSize             String               // XS, S, M, L, XL, XXL
+  dietaryRestrictions   String[]             @default([])
+  dietaryNotes          String?
+  emergencyContactName  String?
+  emergencyContactPhone String?
+
+  // Demographics (Optional, for sponsor/event reporting)
+  gender                String?
+  race                  String?
+
+  // Dynamic Form Answers (Essays, AI experience, workshop topics, referral, etc.)
+  answersJson           Json?
+
+  // Operations
+  mealGroup             MealGroup?
+  waitlistPosition      Int?
+  submittedAt           DateTime?
+  confirmedAt           DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  hackathon             Hackathon            @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+  user                  User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeFile            File?                @relation(fields: [resumeFileId], references: [id], onDelete: SetNull)
+  orgHistory            OrgHistorySnapshot?
+  checkIn               HackerCheckIn?
+  waitlistOffers        WaitlistOffer[]
+  itemScans             HackathonItemScan[]
+
+  @@unique([hackathonId, userId])
+  @@index([hackathonId, status])
+  @@index([waitlistPosition])
+}
+
+// -----------------------------------------------------------------------------
+// IMPORTED ORG PORTAL DATA (Snapshot from your other DB)
+// -----------------------------------------------------------------------------
+
+model OrgHistorySnapshot {
+  id                     String                   @id @default(cuid())
+  applicationId          String                   @unique
+  matchStatus            MatchStatus              @default(UNMATCHED)
+  matchedBy              MatchMethod?
+  matchedValue           String?                  // Normalized value that matched (e.g., "abc123456" or email)
+  orgPortalUserId        String?
+  orgPortalProfileId     String?
+
+  // Imported Counts
+  eventsAttendedCount    Int                      @default(0)
+  workshopsAttendedCount Int                      @default(0)
+  totalAttendedCount     Int                      @default(0)
+
+  // Imported Memberships
+  heldPriorMembership    Boolean                  @default(false)
+  priorMemberships       ImportedMembershipType[] @default([])
+  hadActiveMembership    Boolean                  @default(false)
+
+  // Priority computed from org history (0 when UNMATCHED)
+  priorityScore          Int                      @default(0)
+
+  syncedAt               DateTime                 @default(now())
+
+  application            HackerApplication        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([matchStatus, priorityScore])
+  @@index([matchedValue])
+}
+
+// -----------------------------------------------------------------------------
+// WAITLIST ADMITTANCE PROTOCOL
+// -----------------------------------------------------------------------------
+
+model WaitlistWave {
+  id              String          @id @default(cuid())
+  hackathonId     String
+  waveNumber      Int
+  seatsReleased   Int
+  offerValidHours Int             @default(24)
+  notes           String?
+  createdAt       DateTime        @default(now())
+
+  hackathon       Hackathon       @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+  offers          WaitlistOffer[]
+
+  @@unique([hackathonId, waveNumber])
+}
+
+model WaitlistOffer {
+  id            String               @id @default(cuid())
+  applicationId String
+  waveId        String?
+  issuedById    String?
+  status        WaitlistOfferStatus  @default(PENDING)
+  offeredAt     DateTime             @default(now())
+  expiresAt     DateTime
+  respondedAt   DateTime?
+  accepted      Boolean?             // null = pending, true = confirmed, false = declined/expired
+
+  application   HackerApplication    @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  wave          WaitlistWave?        @relation(fields: [waveId], references: [id], onDelete: SetNull)
+  issuedBy      User?                @relation("WaitlistIssuer", fields: [issuedById], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, status])
+  @@index([status, expiresAt])
+}
+
+// -----------------------------------------------------------------------------
+// CHECK-IN & WALK-INS (Previous Application Required)
+// -----------------------------------------------------------------------------
+
+model HackerCheckIn {
+  id                String            @id @default(cuid())
+  applicationId     String            @unique // Enforces that even walk-ins MUST have an application
+  method            CheckInMethod
+  isWalkIn          Boolean           @default(false)
+  previousAppStatus ApplicationStatus // e.g., CONFIRMED vs WAITLISTED walk-in
+  qrTokenScanned    String?
+  checkedInById     String
+  checkedInAt       DateTime          @default(now())
+  notes             String?
+
+  application       HackerApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  checkedInBy       User              @relation("CheckInOfficer", fields: [checkedInById], references: [id])
+
+  @@index([checkedInAt])
+}
+
+// -----------------------------------------------------------------------------
+// MEALS, DRINKS & SWAG
+// -----------------------------------------------------------------------------
+
+model HackathonItem {
+  id                String              @id @default(cuid())
+  hackathonId       String
+  name              String              // e.g., "Saturday Lunch", "Energy Drink", "T-Shirt"
+  category          ItemCategory
+  maxPerHacker      Int                 @default(1) // 1 for meals/swag, >1 for drinks
+  allowedMealGroups MealGroup[]         @default([]) // Empty = all groups allowed
+  isActive          Boolean             @default(true)
+  startsAt          DateTime?
+  endsAt            DateTime?
+
+  hackathon         Hackathon           @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+  scans             HackathonItemScan[]
+
+  @@unique([hackathonId, name])
+}
+
+model HackathonItemScan {
+  id            String            @id @default(cuid())
+  applicationId String
+  itemId        String
+  scannedById   String
+  scannedAt     DateTime          @default(now())
+  overrideGroup Boolean           @default(false)
+
+  application   HackerApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  item          HackathonItem     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  scannedBy     User              @relation("ItemScanner", fields: [scannedById], references: [id])
+
+  @@index([applicationId, itemId])
+  @@index([scannedAt])
 }
