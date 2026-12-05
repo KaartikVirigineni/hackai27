@@ -39,10 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
-
-
-# Agent skills
-.agents/
-.claude/
-.cursor/
-.devin/
+node_modules/
+dist/
+.env
