@@ -1,5 +1,5 @@
 // use prisma-8
-// Requires PostgreSQL / CockroachDB for scalar list fields (String[], MealGroup[], etc.)
+// Requires PostgreSQL / CockroachDB for scalar list fields (String[], MealGroup[], ScheduleTag[], etc.)
 
 // -----------------------------------------------------------------------------
 // ENUMS
@@ -21,6 +21,12 @@ enum ApplicationStatus {
   DECLINED
   REJECTED
   CHECKED_IN
+}
+
+enum SubmissionWave {
+  PRIORITY
+  NORMAL
+  LATE
 }
 
 enum ReviewRecommendation {
@@ -66,6 +72,22 @@ enum ItemCategory {
   DRINK
   SNACK
   SWAG
+}
+
+enum SponsorTier {
+  TITLE
+  PLATINUM
+  GOLD
+  SILVER
+  BRONZE
+  DONORS
+}
+
+enum ScheduleTag {
+  FOOD
+  MANDATORY
+  SIDE_QUEST
+  WORKSHOP
 }
 
 enum MatchStatus {
@@ -116,18 +138,20 @@ model User {
   @@index([utdEmail])
 }
 
-// Mirrors your org portal's File model for S3/R2 resume uploads
+// Mirrors your org portal's File model for S3/R2 uploads (resumes, keynote, logos)
 model File {
-  id           String              @id @default(cuid())
-  uploadedById String?
-  fileName     String
-  mimeType     String
-  fileSize     Int
-  storageKey   String
-  createdAt    DateTime            @default(now())
+  id            String        @id @default(cuid())
+  uploadedById  String?
+  fileName      String
+  mimeType      String
+  fileSize      Int
+  storageKey    String
+  createdAt     DateTime      @default(now())
 
-  uploadedBy   User?               @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
-  applications HackerApplication[]
+  uploadedBy    User?         @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  applications  HackerApplication[]
+  keynoteFor    Hackathon[]   @relation("KeynoteImage")
+  sponsorLogos  Sponsor[]     @relation("SponsorLogo")
 }
 
 model Hackathon {
@@ -137,11 +161,18 @@ model Hackathon {
   startTime          DateTime
   endTime            DateTime
   applicationOpenAt  DateTime
-  applicationCloseAt DateTime
+  priorityDeadline   DateTime?
+  applicationCloseAt DateTime // Normal deadline
+  lateDeadline       DateTime?
   rsvpDeadline       DateTime?
   maxCapacity        Int
   walkInEnabled      Boolean             @default(false)
   nextWalkInNumber   Int                 @default(1)
+
+  // Keynote speaker info (Optional)
+  keynoteName        String?
+  keynoteTitle       String?
+  keynoteImageId     String?
 
   // Stores the dynamic form schema (question IDs, labels, types, char limits)
   questionsJson      Json?
@@ -149,9 +180,14 @@ model Hackathon {
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
 
+  keynoteImage       File?               @relation("KeynoteImage", fields: [keynoteImageId], references: [id], onDelete: SetNull)
   applications       HackerApplication[]
   items              HackathonItem[]
   walkInQueue        WalkInQueueEntry[]
+  faqs               FaqItem[]
+  tracks             Track[]
+  sponsors           Sponsor[]
+  scheduleItems      ScheduleItem[]
 }
 
 model HackerApplication {
@@ -159,24 +195,25 @@ model HackerApplication {
   hackathonId           String
   userId                String
   status                ApplicationStatus    @default(DRAFT)
+  submissionWave        SubmissionWave?
   qrToken               String               @unique @default(uuid())
 
-  // Academic & Recruiting (Typed for sponsor exports & filtering)
-  school                String               @default("The University of Texas at Dallas")
-  major                 String
-  year                  String // Freshman, Sophomore, Junior, Senior, Grad
+  // Academic & Recruiting (Nullable during DRAFT; validated on SUBMITTED)
+  school                String?              @default("The University of Texas at Dallas")
+  major                 String?
+  year                  String? // Freshman, Sophomore, Junior, Senior, Grad
   graduationYear        Int?
-  levelOfStudy          String
+  levelOfStudy          String?
   lookingForJobs        Boolean              @default(false)
   githubUrl             String?
   linkedinUrl           String?
   portfolioUrl          String?
   resumeFileId          String?
 
-  // Compliance & Event Logistics
+  // Compliance & Event Logistics (Nullable during DRAFT; validated on SUBMITTED)
   isOver18              Boolean              @default(false)
   agreedToTerms         Boolean              @default(false)
-  shirtSize             ShirtSize
+  shirtSize             ShirtSize?
   dietaryRestrictions   String[]             @default([])
   dietaryNotes          String?
   emergencyContactName  String?
@@ -212,6 +249,77 @@ model HackerApplication {
 
   @@unique([hackathonId, userId])
   @@index([hackathonId, status])
+  @@index([hackathonId, submissionWave])
+}
+
+
+// -----------------------------------------------------------------------------
+// HACKATHON LANDING & EVENT CONTENT
+// -----------------------------------------------------------------------------
+
+model FaqItem {
+  id          String    @id @default(cuid())
+  hackathonId String
+  question    String
+  answer      String
+  category    String?
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  hackathon   Hackathon @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+
+  @@index([hackathonId, sortOrder])
+}
+
+model Track {
+  id          String    @id @default(cuid())
+  hackathonId String
+  name        String
+  description String?
+  prizeInfo   String?
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  hackathon   Hackathon @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+
+  @@index([hackathonId, sortOrder])
+}
+
+model Sponsor {
+  id          String      @id @default(cuid())
+  hackathonId String
+  name        String
+  tier        SponsorTier
+  websiteUrl  String?
+  logoFileId  String?
+  logoUrl     String?
+  sortOrder   Int         @default(0)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  hackathon   Hackathon   @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+  logoFile    File?       @relation("SponsorLogo", fields: [logoFileId], references: [id], onDelete: SetNull)
+
+  @@index([hackathonId, tier, sortOrder])
+}
+
+model ScheduleItem {
+  id          String        @id @default(cuid())
+  hackathonId String
+  title       String
+  description String?
+  location    String?
+  startTime   DateTime
+  endTime     DateTime
+  tags        ScheduleTag[] @default([])
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  hackathon   Hackathon     @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+
+  @@index([hackathonId, startTime])
 }
 
 // -----------------------------------------------------------------------------
@@ -229,7 +337,7 @@ model ApplicationReview {
   updatedAt      DateTime              @updatedAt
 
   application    HackerApplication     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  reviewer       User                  @relation("ApplicationReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+  reviewer       User                  @relation("ApplicationReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
 
   @@unique([applicationId, reviewerId])
   @@index([applicationId])
