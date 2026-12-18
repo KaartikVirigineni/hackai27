@@ -1,16 +1,6 @@
 import type { CSSProperties } from "react";
+import { FILLS, FONTS } from "@/lib/ransom";
 import { hashString, mulberry32 } from "@/lib/rng";
-
-const FONTS = ["var(--ff-display)", "var(--ff-serif)", "var(--ff-anton)", "var(--ff-archivo)"];
-
-// Fill → letter colour + shadow colour (ink boxes get a blue shadow so they read on dark panels).
-const FILLS: { bg: string; fg: string; sh?: string }[] = [
-  { bg: "#1f6fff", fg: "#fff" },
-  { bg: "#fff", fg: "#0b0812" },
-  { bg: "#0b0812", fg: "#f5cf1f", sh: "#1f6fff" },
-  { bg: "#9e2716", fg: "#fff" },
-  { bg: "#f5cf1f", fg: "#0b0812" },
-];
 
 type Props = {
   text: string;
@@ -38,7 +28,6 @@ export function RansomHeading({ text, lead, size = "lg", as: Tag = "h2", classNa
       id={id}
       aria-label={lead ? `${lead} ${text}` : text}
       className={`ransom ${size === "sm" ? "ransom--sm" : ""} ${className}`}
-      data-ink
     >
       {lead && (
         <span className="ransom-lead" aria-hidden>
