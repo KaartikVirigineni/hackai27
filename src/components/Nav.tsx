@@ -189,6 +189,12 @@ export function Nav({ aisLogo }: { aisLogo: string | null }) {
             </span>
             <span className="nav-apply-label">APPLY!</span>
           </ApplyLink>
+          <Link href="/login" className="nav-profile" aria-label="Your profile" title="Your profile">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
+            </svg>
+          </Link>
           <a
             href={LINKS.ais}
             className={`nav-ais ${aisLogo ? "nav-ais--logo" : ""}`}
@@ -211,9 +217,10 @@ export function Nav({ aisLogo }: { aisLogo: string | null }) {
       <div className="nav-thread" ref={threadRef} aria-hidden>
         {nodes.map((x, i) =>
           NAV_LINKS[i].section ? (
-            <span key={i} className={`nav-node ${i < passed ? "is-lit" : ""}`} style={{ left: x }} />
+            <span key={i} className={`nav-node ${home && i < passed ? "is-lit" : ""}`} style={{ left: x }} />
           ) : null,
         )}
+        <span className="nav-spark" ref={sparkRef} hidden={!home} />
         {applyX !== null && (
           <span
             className={`nav-node nav-node--apply ${passed > navSections ? "is-lit" : ""}`}
